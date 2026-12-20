@@ -15,6 +15,21 @@ def build_router(config: Config, db: Database) -> Router:
     def today_in_tz() -> datetime:
         return datetime.now(config.tz)
 
+    async def notify_admin_button(bot: Bot, callback: CallbackQuery, label: str) -> None:
+        user = callback.from_user
+        if user.id == config.admin_id:
+            return
+        now = today_in_tz()
+        text = (
+            f"🔔 Нажата кнопка <b>{html.escape(label)}</b>\n"
+            f"Пользователь: {html.escape(user.full_name)} (<code>{user.id}</code>)\n"
+            f"Время: {now.strftime('%d.%m %H:%M')}"
+        )
+        try:
+            await bot.send_message(config.admin_id, text, parse_mode="HTML")
+        except Exception:
+            pass
+
     @router.message(Command("start"))
     async def cmd_start(message: Message) -> None:
         user = message.from_user
@@ -53,12 +68,14 @@ def build_router(config: Config, db: Database) -> Router:
         await callback.answer()
 
     @router.callback_query(F.data == "points:show")
-    async def cb_points(callback: CallbackQuery) -> None:
+    async def cb_points(callback: CallbackQuery, bot: Bot) -> None:
+        await notify_admin_button(bot, callback, "Мои баллы")
         points = await db.get_points(callback.from_user.id)
         await callback.answer(f"Твой баланс: {points}", show_alert=True)
 
     @router.callback_query(F.data == "quest:today")
-    async def cb_quest_today(callback: CallbackQuery) -> None:
+    async def cb_quest_today(callback: CallbackQuery, bot: Bot) -> None:
+        await notify_admin_button(bot, callback, "Задание на сегодня")
         now = today_in_tz()
         quest = QUESTS.get(now.day) if now.month == TARGET_MONTH and START_DAY <= now.day <= END_DAY else None
 
@@ -80,7 +97,8 @@ def build_router(config: Config, db: Database) -> Router:
         await callback.answer()
 
     @router.callback_query(F.data == "shop:open")
-    async def cb_shop(callback: CallbackQuery) -> None:
+    async def cb_shop(callback: CallbackQuery, bot: Bot) -> None:
+        await notify_admin_button(bot, callback, "Магазин")
         await callback.message.edit_text(
             "Магазин пока закрыт на учет",
             reply_markup=shop_kb(),
