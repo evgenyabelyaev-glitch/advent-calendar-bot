@@ -13,13 +13,19 @@ async def run_polling(bot: Bot, dp: Dispatcher) -> None:
     await dp.start_polling(bot)
 
 
-async def run_webhook(bot: Bot, dp: Dispatcher, webhook_url: str, webhook_path: str, port: int) -> None:
+async def run_webhook(
+    bot: Bot,
+    dp: Dispatcher,
+    webhook_url: str,
+    webhook_path: str,
+    port: int,
+) -> None:
     full_url = webhook_url.rstrip("/") + webhook_path
 
-    async def on_startup(_: Bot) -> None:
+    async def on_startup() -> None:
         await bot.set_webhook(full_url)
 
-    async def on_shutdown(_: Bot) -> None:
+    async def on_shutdown() -> None:
         await bot.delete_webhook()
 
     dp.startup.register(on_startup)
