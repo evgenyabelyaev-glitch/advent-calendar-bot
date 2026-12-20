@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS redemptions (
     cost INTEGER NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS reminders (
+    day_key TEXT PRIMARY KEY,
+    sent_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
@@ -57,6 +62,12 @@ class Database:
                 (user_id, full_name, username),
             )
             await db.commit()
+
+    async def list_user_ids(self) -> list[int]:
+        async with aiosqlite.connect(self.path) as db:
+            cur = await db.execute("SELECT user_id FROM users")
+            rows = await cur.fetchall()
+            return [int(row[0]) for row in rows]
 
     async def get_points(self, user_id: int) -> int:
         async with aiosqlite.connect(self.path) as db:
@@ -131,3 +142,16 @@ class Database:
             )
             await db.commit()
         return True, balance - cost
+
+    async def was_reminder_sent(self, day_key: str) -> bool:
+        async with aiosqlite.connect(self.path) as db:
+            cur = await db.execute("SELECT 1 FROM reminders WHERE day_key = ?", (day_key,))
+            return (await cur.fetchone()) is not None
+
+    async def mark_reminder_sent(self, day_key: str) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                "INSERT OR IGNORE INTO reminders (day_key) VALUES (?)",
+                (day_key,),
+            )
+            await db.commit()
