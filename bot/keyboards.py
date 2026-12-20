@@ -26,6 +26,17 @@ def approve_quest_kb(user_id: int, month: int, day: int, points: int) -> InlineK
     )
 
 
+def user_access_kb(user_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="Одобрить", callback_data=f"access:allow:{user_id}"),
+                InlineKeyboardButton(text="Отклонить", callback_data=f"access:deny:{user_id}"),
+            ]
+        ]
+    )
+
+
 def shop_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
