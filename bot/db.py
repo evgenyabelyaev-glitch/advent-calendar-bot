@@ -116,7 +116,9 @@ class Database:
             )
             await db.commit()
 
-    async def approve_day(self, user_id: int, month: int, day: int, points: int) -> tuple[bool, int]:
+    async def approve_day(
+        self, user_id: int, month: int, day: int, points: int
+    ) -> tuple[bool, int]:
         async with aiosqlite.connect(self.path) as db:
             await db.execute("BEGIN IMMEDIATE")
             cur = await db.execute(
@@ -155,4 +157,45 @@ class Database:
             await db.commit()
             return True, int(pts_row[0]) if pts_row else 0
 
-    async def redeem_reward(self
+    async def redeem_reward(
+        self, user_id: int, reward_code: str, cost: int
+    ) -> tuple[bool, int]:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("BEGIN IMMEDIATE")
+            cur = await db.execute("SELECT points FROM users WHERE user_id = ?", (user_id,))
+            row = await cur.fetchone()
+            balance = int(row[0]) if row else 0
+            if balance < cost:
+                await db.commit()
+                return False, balance
+
+            new_balance = balance - cost
+            await db.execute(
+                "UPDATE users SET points = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
+                (new_balance, user_id),
+            )
+            await db.execute(
+                "INSERT INTO redemptions (user_id, reward_code, cost) VALUES (?, ?, ?)",
+                (user_id, reward_code, cost),
+            )
+            await db.commit()
+            return True, new_balance
+
+    async def list_user_ids(self) -> list[int]:
+        async with aiosqlite.connect(self.path) as db:
+            cur = await db.execute("SELECT user_id FROM users WHERE status = 'approved'")
+            rows = await cur.fetchall()
+            return [int(row[0]) for row in rows]
+
+    async def was_reminder_sent(self, day_key: str) -> bool:
+        async with aiosqlite.connect(self.path) as db:
+            cur = await db.execute("SELECT 1 FROM reminders WHERE day_key = ?", (day_key,))
+            return (await cur.fetchone()) is not None
+
+    async def mark_reminder_sent(self, day_key: str) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                "INSERT OR IGNORE INTO reminders (day_key) VALUES (?)",
+                (day_key,),
+            )
+            await db.commit()
