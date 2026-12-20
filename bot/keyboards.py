@@ -1,5 +1,4 @@
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from bot.content import REWARDS
 
 
 def main_menu_kb() -> InlineKeyboardMarkup:
@@ -28,14 +27,8 @@ def approve_quest_kb(user_id: int, month: int, day: int, points: int) -> InlineK
 
 
 def shop_kb() -> InlineKeyboardMarkup:
-    rows = [
-        [
-            InlineKeyboardButton(
-                text=f"{r.title} — {r.cost} б.",
-                callback_data=f"buy:{r.code}",
-            )
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="Назад", callback_data="menu:home")],
         ]
-        for r in REWARDS.values()
-    ]
-    rows.append([InlineKeyboardButton(text="Назад", callback_data="menu:home")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    )
