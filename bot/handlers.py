@@ -28,7 +28,7 @@ def build_router(config: Config, db: Database) -> Router:
     @router.message(Command("balance"))
     async def cmd_balance(message: Message) -> None:
         points = await db.get_points(message.from_user.id)
-        await message.answer(f"Твой баланс: <b>{points}</b> баллов", parse_mode="HTML")
+        await message.answer(f"Твой баланс: <b>{points}</b>", parse_mode="HTML")
 
     @router.message(Command("add_points"))
     async def cmd_add_points(message: Message) -> None:
