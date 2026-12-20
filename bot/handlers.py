@@ -20,8 +20,8 @@ def build_router(config: Config, db: Database) -> Router:
         user = message.from_user
         await db.upsert_user(user.id, user.full_name, user.username)
         await message.answer(
-            "Привет! Это адвент-календарь.\n"
-            "Открывай задание дня, присылай ответ сюда — а я начислю баллы за выполнение.",
+            "Привет! Это новогодний адвент-календарь\n"
+            "Открывай задание дня, присылай ответ сюда и я начислю баллы за выполнение",
             reply_markup=main_menu_kb(),
         )
 
