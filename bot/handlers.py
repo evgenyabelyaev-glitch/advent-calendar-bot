@@ -64,4 +64,98 @@ def build_router(config: Config, db: Database) -> Router:
 
         if quest and quest.body.strip():
             date_str = f"{now.day} {MONTHS_RU[now.month - 1]}"
-            title_part =
+            title_part = f" — {html.escape(quest.title)}" if quest.title.strip() else ""
+            text = (
+                f"<b>{html.escape(date_str)}{title_part}</b> "
+                f"(+{quest.points} баллов)\n\n{html.escape(quest.body)}\n\n"
+                "Отправь ответ следующим сообщением (текст, фото или голос) — "
+                "всё должно быть в одном сообщении, а не разбивкой на несколько."
+            )
+        elif now.month == TARGET_MONTH and now.day < START_DAY:
+            text = f"Календарь стартует {START_DAY} {MONTHS_RU[TARGET_MONTH - 1]}."
+        else:
+            text = "Сегодня активного задания нет. Загляни завтра."
+
+        await callback.message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
+        await callback.answer()
+
+    @router.callback_query(F.data == "shop:open")
+    async def cb_shop(callback: CallbackQuery) -> None:
+        await callback.message.edit_text(
+            "Магазин пока закрыт на учет",
+            reply_markup=shop_kb(),
+        )
+        await callback.answer()
+
+    @router.callback_query(F.data.startswith("buy:"))
+    async def cb_buy(callback: CallbackQuery, bot: Bot) -> None:
+        code = callback.data.split(":", 1)[1]
+        reward = REWARDS.get(code)
+        if not reward:
+            await callback.answer("Награда не найдена", show_alert=True)
+            return
+
+        ok, balance = await db.redeem_reward(callback.from_user.id, reward.code, reward.cost)
+        if not ok:
+            await callback.answer(
+                f"Не хватает баллов: нужно {reward.cost}, есть {balance}.",
+                show_alert=True,
+            )
+            return
+
+        await callback.answer("Награда оформлена!", show_alert=True)
+        await callback.message.answer(
+            f"Ты обменяла баллы на: <b>{html.escape(reward.title)}</b>. Остаток: <b>{balance}</b>.",
+            parse_mode="HTML",
+        )
+        await bot.send_message(
+            config.admin_id,
+            f"Обмен награды: {callback.from_user.full_name} ({callback.from_user.id}) -> {reward.title} (-{reward.cost} б.)",
+        )
+
+    @router.callback_query(F.data.startswith("approve:"))
+    async def cb_approve(callback: CallbackQuery, bot: Bot) -> None:
+        if callback.from_user.id != config.admin_id:
+            await callback.answer("Только для администратора", show_alert=True)
+            return
+
+        _, uid_s, month_s, day_s, pts_s = callback.data.split(":")
+        uid, month, day, pts = int(uid_s), int(month_s), int(day_s), int(pts_s)
+        awarded, balance = await db.approve_day(uid, month, day, pts)
+        if not awarded:
+            await callback.answer("Баллы за этот день уже начислены", show_alert=True)
+            return
+
+        await callback.message.edit_reply_markup(reply_markup=None)
+        await callback.answer(f"Начислено +{pts} баллов")
+        await bot.send_message(
+            uid,
+            f"Задание за {day} {MONTHS_RU[month - 1]} засчитано! +{pts} баллов (баланс: {balance}).",
+        )
+
+    @router.message()
+    async def on_submission(message: Message, bot: Bot) -> None:
+        user = message.from_user
+        if user.id == config.admin_id:
+            return
+
+        await db.upsert_user(user.id, user.full_name, user.username)
+        now = today_in_tz()
+        day = now.day if now.month == TARGET_MONTH and now.day in QUESTS else START_DAY
+        quest = QUESTS.get(day, QUESTS[START_DAY])
+        await db.mark_submitted(user.id, TARGET_MONTH, quest.day)
+
+        header = (
+            f"Ответ от <b>{html.escape(user.full_name)}</b> "
+            f"(id: <code>{user.id}</code>) по дню {quest.day}:"
+        )
+        await bot.send_message(
+            config.admin_id,
+            header,
+            parse_mode="HTML",
+            reply_markup=approve_quest_kb(user.id, TARGET_MONTH, quest.day, quest.points),
+        )
+        await bot.forward_message(config.admin_id, message.chat.id, message.message_id)
+        await message.answer("Ответ отправлен на проверку. Как проверю — начислю баллы.")
+
+    return router
