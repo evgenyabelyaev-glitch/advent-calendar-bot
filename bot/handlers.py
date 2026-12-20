@@ -55,7 +55,7 @@ def build_router(config: Config, db: Database) -> Router:
     @router.callback_query(F.data == "points:show")
     async def cb_points(callback: CallbackQuery) -> None:
         points = await db.get_points(callback.from_user.id)
-        await callback.answer(f"У тебя {points} баллов", show_alert=True)
+        await callback.answer(f"Твой баланс: {points}", show_alert=True)
 
     @router.callback_query(F.data == "quest:today")
     async def cb_quest_today(callback: CallbackQuery) -> None:
