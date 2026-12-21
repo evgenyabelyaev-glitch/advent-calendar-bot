@@ -100,7 +100,7 @@ async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     config = load_config()
 
-    dsn = getattr(config, "database_url", None) or config.db_path
+    dsn = config.database_url or config.db_path
     db = Database(dsn)
     await db.init()
 
@@ -108,4 +108,19 @@ async def main() -> None:
     dp = Dispatcher()
     dp.include_router(build_router(config, db))
 
-    reminder_task = asyncio.create_task(daily_reminder_loop(bot, db, config)
+    reminder_task = asyncio.create_task(daily_reminder_loop(bot, db, config))
+
+    try:
+        if config.webhook_url:
+            await run_webhook(bot, dp, config.webhook_url, config.webhook_path, config.port)
+        else:
+            await run_polling(bot, dp)
+    finally:
+        reminder_task.cancel()
+        await asyncio.gather(reminder_task, return_exceptions=True)
+        await db.close()
+        await bot.session.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
