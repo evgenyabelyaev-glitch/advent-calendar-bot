@@ -108,4 +108,4 @@ async def main() -> None:
     dp = Dispatcher()
     dp.include_router(build_router(config, db))
 
-    reminder_task = asyncio.create_task(daily_reminder_loop(bot, db, config
+    reminder_task = asyncio.create_task(daily_reminder_loop(bot, db, config)
