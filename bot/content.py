@@ -36,7 +36,7 @@ QUESTS: dict[int, Quest] = {
             "3. То, что хотела бы оставить в этом году"
         ),
     ),
-    22: Quest(day=22, title="", points=1, body=""),
+    22: Quest(day=22, title="Подготовка к празднику", points=2, body="Сфотографируй главную вещь, которая создает новогоднее настроение в этому году"),
     23: Quest(day=23, title="", points=1, body=""),
     24: Quest(day=24, title="", points=1, body=""),
     25: Quest(day=25, title="", points=1, body=""),
