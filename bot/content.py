@@ -1,51 +1,105 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class Quest:
-    day: int
-    title: str
-    points: int
-    body: str
 
 
 @dataclass(frozen=True)
 class Reward:
     code: str
+    category: str
     title: str
     cost: int
+    description: str
+    limit_per_user: int = 1
 
 
-TARGET_MONTH = 12
-START_DAY = 21
-END_DAY = 31
-
-MONTHS_RU = (
-    "января", "февраля", "марта", "апреля", "мая", "июня",
-    "июля", "августа", "сентября", "октября", "ноября", "декабря",
-)
-
-QUESTS: dict[int, Quest] = {
-    21: Quest(
-        day=21,
-        title="Начинаем подготовку",
-        points=1,
-        body=(
-            "Напиши 3 вещи: 1. Самое хорошее воспоминание в этом году "
-            "2. То, что хотела бы забрать с собой в следующий год "
-            "3. То, что хотела бы оставить в этом году"
-        ),
+REWARDS: dict[str, Reward] = {
+    "rink_date": Reward(
+        code="rink_date",
+        category="Мелочь",
+        title="Поход на каток",
+        cost=2,
+        description="Сопровождается вкусным напитком и каким-нибудь угощением",
+        limit_per_user=1,
     ),
-    22: Quest(day=22, title="Подготовка к празднику", points=2, body="Сфотографируй главную вещь, которая создает новогоднее настроение в этому году"),
-    23: Quest(day=23, title="", points=1, body=""),
-    24: Quest(day=24, title="", points=1, body=""),
-    25: Quest(day=25, title="", points=1, body=""),
-    26: Quest(day=26, title="", points=1, body=""),
-    27: Quest(day=27, title="", points=1, body=""),
-    28: Quest(day=28, title="", points=1, body=""),
-    29: Quest(day=29, title="", points=1, body=""),
-    30: Quest(day=30, title="", points=1, body=""),
-    31: Quest(day=31, title="", points=1, body=""),
+    "marketplace_trifle": Reward(
+        code="marketplace_trifle",
+        category="Мелочь",
+        title="Мелочь с WB/OZON/YM",
+        cost=2,
+        description="Если ты давно хотела какую-нибудь фигню, но было жалко денег",
+        limit_per_user=1,
+    ),
+    "trifle_kaifl": Reward(
+        code="trifle_kaifl",
+        category="Средний",
+        title="Все вкусы трайфл-кайфл",
+        cost=4,
+        description="Ты заказываешь у меня трайфл и я привожу тебе тогда, когда захотелось",
+        limit_per_user=1,
+    ),
+    "dinner_delivery": Reward(
+        code="dinner_delivery",
+        category="Средний",
+        title="Ужин без повода",
+        cost=4,
+        description="Закажу тебе любую доставку на ужин",
+        limit_per_user=1,
+    ),
+    "pig_cafe": Reward(
+        code="pig_cafe",
+        category="Крупный",
+        title="Поход в пиг-кафе",
+        cost=8,
+        description="Сходим к твоим друзьям в гости и покормим их чем-то вкусным",
+        limit_per_user=1,
+    ),
+    "planetarium_dinner": Reward(
+        code="planetarium_dinner",
+        category="Крупный",
+        title="Планетарий + ужин",
+        cost=8,
+        description="Посмотрим на звезды, а потом покушаем где ты захочешь",
+        limit_per_user=1,
+    ),
+    "gold_apple_cart": Reward(
+        code="gold_apple_cart",
+        category="ТОП",
+        title="Корзина в Золотом яблоке",
+        cost=10,
+        description="Оплачу тебе корзину до 5 000 руб.",
+        limit_per_user=1,
+    ),
+    "ski_resort": Reward(
+        code="ski_resort",
+        category="ТОП",
+        title="Горнолыжный курорт",
+        cost=10,
+        description="Вечер на лыжах",
+        limit_per_user=1,
+    ),
 }
 
-REWARDS: dict[str, Reward] = {}
+
+def get_reward(code: str) -> Reward | None:
+    return REWARDS.get(code)
+
+
+def list_rewards_grouped() -> list[tuple[str, list[Reward]]]:
+    order = ["Мелочь", "Средний", "Крупный", "ТОП"]
+    grouped: list[tuple[str, list[Reward]]] = []
+    for cat in order:
+        items = [r for r in REWARDS.values() if r.category == cat]
+        if items:
+            grouped.append((cat, items))
+    return grouped
+
+
+def format_shop_text(points: int) -> str:
+    lines = [f"Магазин призов (твой баланс: {points} б.)\n"]
+    for cat, items in list_rewards_grouped():
+        lines.append(f"{cat}:")
+        for r in items:
+            lines.append(f"• {r.title} — {r.cost} б. ({r.description})")
+        lines.append("")
+    return "\n".join(lines).strip()
