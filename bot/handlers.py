@@ -338,7 +338,11 @@ def build_router(config: Any = None, database: Any = None) -> Router:
         if user is None or await active_db.get_user_status(user.id) != "approved":
             return
         points = await _get_points(active_db, user.id)
-        await message.answer(format_shop_text(points), reply_markup=shop_kb(points))
+        await message.answer(
+            format_shop_text(points),
+            parse_mode="HTML",
+            reply_markup=shop_kb(points),
+        )
 
     @router.callback_query(F.data == "menu:main")
     async def cb_main(callback: CallbackQuery) -> None:
@@ -356,10 +360,16 @@ def build_router(config: Any = None, database: Any = None) -> Router:
     async def cb_quests(callback: CallbackQuery) -> None:
         if callback.from_user is None or callback.message is None:
             return
-        lines = ["Задания (текст — 1 б., фото/видео/гс — 2 б. по решению админа):"]
-        for day, info in QUESTS.items():
-            lines.append(f"• {info['title']} ({day}.{TARGET_MONTH:02d})")
-        await callback.message.edit_text("\n".join(lines), reply_markup=back_to_main_kb())
+        quest = _current_quest()
+        if not quest:
+            text = "Заданий пока нет."
+        else:
+            text = f"<b>{quest['title']}</b>\n{quest['prompt']}"
+        await callback.message.edit_text(
+            text,
+            parse_mode="HTML",
+            reply_markup=back_to_main_kb(),
+        )
         await callback.answer()
 
     @router.callback_query(F.data == "menu:shop")
@@ -367,7 +377,11 @@ def build_router(config: Any = None, database: Any = None) -> Router:
         if callback.from_user is None or callback.message is None:
             return
         points = await _get_points(active_db, callback.from_user.id)
-        await callback.message.edit_text(format_shop_text(points), reply_markup=shop_kb(points))
+        await callback.message.edit_text(
+            format_shop_text(points),
+            parse_mode="HTML",
+            reply_markup=shop_kb(points),
+        )
         await callback.answer()
 
     @router.callback_query(F.data == "menu:orders")
