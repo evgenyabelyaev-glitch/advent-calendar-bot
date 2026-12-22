@@ -43,7 +43,6 @@ def main_reply_kb() -> ReplyKeyboardMarkup:
 def main_menu_inline_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="Задания", callback_data="menu:quests")],
             [InlineKeyboardButton(text="Магазин", callback_data="menu:shop")],
             [InlineKeyboardButton(text="Мои покупки", callback_data="menu:orders")],
         ]
