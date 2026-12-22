@@ -1,362 +1,343 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from typing import Any
 
-from aiogram import Bot, F, Router
-from aiogram.filters import Command
-from aiogram.types import CallbackQuery, Message
+from aiogram import F, Router
+from aiogram.filters import Command, CommandStart
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from bot.config import Config
-from bot.content import END_DAY, QUESTS, REWARDS, START_DAY, TARGET_MONTH
-from bot.db import Database
-from bot.keyboards import approval_kb, main_menu_kb, shop_kb
+from bot import db
+from bot.config import ADMIN_IDS
+from bot.content import END_DAY, QUESTS, REWARDS, START_DAY, TARGET_MONTH, format_shop_text, get_reward
 
-
-def _is_admin(user_id: int | None, admin_id: int) -> bool:
-    return user_id is not None and user_id == admin_id
+logger = logging.getLogger(__name__)
 
 
-def _format_user_label(event: Message | CallbackQuery) -> str:
-    actor = event.from_user
-    if not actor:
-        return "unknown"
-    username = f"@{actor.username}" if actor.username else "без username"
-    return f"{actor.full_name} ({username}, id={actor.id})"
+def _is_admin(user_id: int | None) -> bool:
+    return user_id is not None and user_id in ADMIN_IDS
 
 
-def build_router(config: Config, db: Database) -> Router:
+def _main_menu_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="Задания", callback_data="menu:quests")],
+            [InlineKeyboardButton(text="Магазин", callback_data="menu:shop")],
+            [InlineKeyboardButton(text="Мои покупки", callback_data="menu:orders")],
+        ]
+    )
+
+
+def _shop_kb(points: int) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for code, reward in REWARDS.items():
+        mark = "✅" if points >= reward.cost else "🔒"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"{mark} {reward.title} — {reward.cost} б.",
+                    callback_data=f"shop_ask:{code}",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="Назад", callback_data="menu:main")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _confirm_buy_kb(code: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="Подтвердить покупку", callback_data=f"shop_buy:{code}"),
+                InlineKeyboardButton(text="Отмена", callback_data="menu:shop"),
+            ]
+        ]
+    )
+
+
+async def _notify_admins(bot: Any, text: str) -> None:
+    for admin_id in ADMIN_IDS:
+        try:
+            await bot.send_message(admin_id, text)
+        except Exception:
+            logger.exception("Failed to notify admin %s", admin_id)
+
+
+def build_router() -> Router:
     router = Router()
 
-    async def _ensure_approved(event: Message | CallbackQuery, bot: Bot) -> bool:
-        actor = event.from_user
-        if not actor:
-            return False
-
-        if _is_admin(actor.id, config.admin_id):
-            return True
-
-        status = await db.get_user_status(actor.id)
-        if status == "approved":
-            return True
-
-        await db.upsert_user(actor.id, actor.full_name, actor.username)
-        text_denied = (
-            "Доступ к боту закрыт. Заявка отправлена администратору."
-            if status != "rejected"
-            else "Доступ отклонён администратором."
-        )
-
-        if isinstance(event, Message):
-            await event.answer(text_denied)
-        else:
-            await event.answer(text_denied, show_alert=True)
-
-        if status != "rejected":
-            try:
-                await bot.send_message(
-                    config.admin_id,
-                    (
-                        "Новая заявка на доступ:\n"
-                        f"Пользователь: {actor.full_name}\n"
-                        f"Username: @{actor.username if actor.username else '—'}\n"
-                        f"ID: <code>{actor.id}</code>"
-                    ),
-                    parse_mode="HTML",
-                    reply_markup=approval_kb(actor.id),
-                )
-            except Exception as exc:
-                logging.warning("Не удалось уведомить админа о заявке %s: %s", actor.id, exc)
-
-        return False
-
-    @router.message(Command("start"))
-    async def cmd_start(message: Message, bot: Bot) -> None:
-        if not message.from_user:
+    @router.message(CommandStart())
+    async def cmd_start(message: Message) -> None:
+        user = message.from_user
+        if user is None:
             return
 
-        actor = message.from_user
-        await db.upsert_user(actor.id, actor.full_name, actor.username)
+        status = await db.upsert_user_and_get_status(
+            user_id=user.id,
+            username=user.username,
+            full_name=user.full_name,
+            default_status="approved" if _is_admin(user.id) else "pending",
+        )
 
-        if not _is_admin(actor.id, config.admin_id):
-            status = await db.get_user_status(actor.id)
-            if status != "approved":
-                await _ensure_approved(message, bot)
-                return
+        if status == "pending":
+            await message.answer("Заявка на доступ отправлена. Жди подтверждения.")
+            await _notify_admins(
+                message.bot,
+                f"Новая заявка: {user.full_name} (@{user.username or '-'}) | ID: {user.id}\n"
+                f"Одобрить: /allow {user.id}\nОтклонить: /deny {user.id}",
+            )
+            return
 
+        if status == "rejected":
+            await message.answer("Доступ закрыт.")
+            return
+
+        points = await db.get_user_points(user.id)
         await message.answer(
-            "Добро пожаловать в Адвент-календарь! Выбери действие в меню.",
-            reply_markup=main_menu_kb(),
+            f"Адвент-календарь ({START_DAY}–{END_DAY}.{TARGET_MONTH:02d}).\n"
+            f"Твой баланс: {points} б.",
+            reply_markup=_main_menu_kb(),
         )
 
     @router.message(Command("allow"))
-    async def cmd_allow(message: Message, bot: Bot) -> None:
-        if not message.from_user or not _is_admin(message.from_user.id, config.admin_id):
+    async def cmd_allow(message: Message) -> None:
+        if not _is_admin(message.from_user.id if message.from_user else None):
             return
-
         parts = (message.text or "").split()
-        if len(parts) != 2:
-            await message.answer("Формат: <code>/allow &lt;user_id&gt;</code>", parse_mode="HTML")
+        if len(parts) < 2 or not parts[1].isdigit():
+            await message.answer("Формат: /allow <user_id>")
             return
-
-        try:
-            target_id = int(parts[1])
-        except ValueError:
-            await message.answer("<code>user_id</code> должен быть числом.", parse_mode="HTML")
-            return
-
+        target_id = int(parts[1])
         await db.set_user_status(target_id, "approved")
-        await message.answer(f"Доступ выдан пользователю <code>{target_id}</code>.", parse_mode="HTML")
+        await message.answer(f"Пользователь {target_id} одобрен.")
         try:
-            await bot.send_message(
-                target_id,
-                "Администратор одобрил доступ к боту. Нажми /start или выбери кнопку меню.",
-                reply_markup=main_menu_kb(),
-            )
-        except Exception as exc:
-            logging.warning("Не удалось уведомить пользователя %s: %s", target_id, exc)
+            await message.bot.send_message(target_id, "Доступ открыт! Нажми /start.")
+        except Exception:
+            logger.exception("Failed to notify user %s", target_id)
 
     @router.message(Command("deny"))
-    async def cmd_deny(message: Message, bot: Bot) -> None:
-        if not message.from_user or not _is_admin(message.from_user.id, config.admin_id):
+    async def cmd_deny(message: Message) -> None:
+        if not _is_admin(message.from_user.id if message.from_user else None):
             return
-
         parts = (message.text or "").split()
-        if len(parts) != 2:
-            await message.answer("Формат: <code>/deny &lt;user_id&gt;</code>", parse_mode="HTML")
+        if len(parts) < 2 or not parts[1].isdigit():
+            await message.answer("Формат: /deny <user_id>")
             return
-
-        try:
-            target_id = int(parts[1])
-        except ValueError:
-            await message.answer("<code>user_id</code> должен быть числом.", parse_mode="HTML")
-            return
-
+        target_id = int(parts[1])
         await db.set_user_status(target_id, "rejected")
-        await message.answer(f"Доступ отклонён для <code>{target_id}</code>.", parse_mode="HTML")
-        try:
-            await bot.send_message(target_id, "Доступ к боту отклонён администратором.")
-        except Exception as exc:
-            logging.warning("Не удалось уведомить пользователя %s: %s", target_id, exc)
+        await message.answer(f"Пользователь {target_id} отклонён.")
 
     @router.message(Command("points", "add_points"))
-    async def cmd_adjust_points(message: Message, bot: Bot) -> None:
-        if not message.from_user or not _is_admin(message.from_user.id, config.admin_id):
+    async def cmd_add_points(message: Message) -> None:
+        if not _is_admin(message.from_user.id if message.from_user else None):
             return
-
         parts = (message.text or "").split()
-        if len(parts) != 3:
-            await message.answer(
-                "Формат: <code>/points &lt;user_id&gt; &lt;delta&gt;</code>\n"
-                "Пример: <code>/points 7891228883 2</code> или <code>/points 7891228883 -1</code>",
-                parse_mode="HTML",
-            )
+        if len(parts) < 3 or not parts[1].isdigit():
+            await message.answer("Формат: /points <user_id> <delta>")
             return
-
+        target_id = int(parts[1])
         try:
-            target_id = int(parts[1])
             delta = int(parts[2])
         except ValueError:
-            await message.answer(
-                "<code>user_id</code> и <code>delta</code> должны быть целыми числами.",
-                parse_mode="HTML",
-            )
+            await message.answer("Дельта должна быть целым числом.")
             return
 
-        if delta == 0:
-            await message.answer("Изменение баллов не может быть равно 0.")
+        new_points = await db.adjust_user_points(target_id, delta)
+        if new_points is None:
+            await message.answer("Пользователь не найден.")
             return
 
-        new_balance = await db.add_points(target_id, delta)
-        await message.answer(
-            f"Готово: пользователю <code>{target_id}</code> изменено на <b>{delta:+d}</b>.\n"
-            f"Текущий баланс пользователя: <b>{new_balance}</b>",
-            parse_mode="HTML",
-        )
-
+        await message.answer(f"Баланс {target_id}: {new_points} б. (изменение {delta:+d}).")
         try:
-            await bot.send_message(
+            await message.bot.send_message(
                 target_id,
-                f"Администратор изменил твой баланс на {delta:+d}. Твой баланс: {new_balance}",
-                reply_markup=main_menu_kb(),
+                f"Начисление/корректировка баллов ({delta:+d}). Твой баланс: {new_points} б.",
             )
-        except Exception as exc:
-            logging.warning("Не удалось уведомить пользователя %s о баллах: %s", target_id, exc)
+        except Exception:
+            logger.exception("Failed to notify user %s", target_id)
 
     @router.message(Command("set_points"))
-    async def cmd_set_points(message: Message, bot: Bot) -> None:
-        if not message.from_user or not _is_admin(message.from_user.id, config.admin_id):
+    async def cmd_set_points(message: Message) -> None:
+        if not _is_admin(message.from_user.id if message.from_user else None):
             return
-
         parts = (message.text or "").split()
-        if len(parts) != 3:
-            await message.answer(
-                "Формат: <code>/set_points &lt;user_id&gt; &lt;value&gt;</code>",
-                parse_mode="HTML",
-            )
+        if len(parts) < 3 or not parts[1].isdigit():
+            await message.answer("Формат: /set_points <user_id> <value>")
             return
-
+        target_id = int(parts[1])
         try:
-            target_id = int(parts[1])
-            value = int(parts[2])
+            value = max(0, int(parts[2]))
         except ValueError:
-            await message.answer(
-                "<code>user_id</code> и <code>value</code> должны быть целыми числами.",
-                parse_mode="HTML",
-            )
+            await message.answer("Значение должно быть целым числом.")
             return
 
-        if value < 0:
-            await message.answer("Баланс не может быть отрицательным.")
+        new_points = await db.set_user_points(target_id, value)
+        if new_points is None:
+            await message.answer("Пользователь не найден.")
             return
 
-        current = await db.get_points(target_id)
-        delta = value - current
-        new_balance = await db.add_points(target_id, delta) if delta != 0 else current
-        await message.answer(
-            f"Баланс пользователя <code>{target_id}</code> установлен в <b>{new_balance}</b>.",
-            parse_mode="HTML",
-        )
-
+        await message.answer(f"Баланс {target_id} выставлен в {new_points} б.")
         try:
-            await bot.send_message(
-                target_id,
-                f"Администратор обновил баланс. Твой баланс: {new_balance}",
-                reply_markup=main_menu_kb(),
-            )
-        except Exception as exc:
-            logging.warning("Не удалось уведомить пользователя %s о новом балансе: %s", target_id, exc)
+            await message.bot.send_message(target_id, f"Твой баланс обновлён: {new_points} б.")
+        except Exception:
+            logger.exception("Failed to notify user %s", target_id)
 
-    @router.callback_query(F.data.startswith("auth:"))
-    async def cb_auth_decision(callback: CallbackQuery, bot: Bot) -> None:
-        if not callback.from_user or not _is_admin(callback.from_user.id, config.admin_id):
-            await callback.answer("Недостаточно прав.", show_alert=True)
+    @router.callback_query(F.data == "menu:main")
+    async def cb_main(callback: CallbackQuery) -> None:
+        if callback.from_user is None or callback.message is None:
             return
+        points = await db.get_user_points(callback.from_user.id)
+        await callback.message.edit_text(
+            f"Адвент-календарь ({START_DAY}–{END_DAY}.{TARGET_MONTH:02d}).\n"
+            f"Твой баланс: {points} б.",
+            reply_markup=_main_menu_kb(),
+        )
+        await callback.answer()
 
-        _, action, raw_id = (callback.data or "").split(":", 2)
-        target_id = int(raw_id)
+    @router.callback_query(F.data == "menu:quests")
+    async def cb_quests(callback: CallbackQuery) -> None:
+        if callback.from_user is None or callback.message is None:
+            return
+        lines = ["Задания (текст — 1 б., фото/видео/гс — 2 б. по решению админа):"]
+        for day, info in QUESTS.items():
+            lines.append(f"• {info['title']} ({day}.{TARGET_MONTH:02d})")
+        await callback.message.edit_text(
+            "\n".join(lines),
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[InlineKeyboardButton(text="Назад", callback_data="menu:main")]]
+            ),
+        )
+        await callback.answer()
 
-        if action == "allow":
-            await db.set_user_status(target_id, "approved")
-            if callback.message:
-                await callback.message.edit_text(
-                    f"Доступ выдан пользователю <code>{target_id}</code>.",
-                    parse_mode="HTML",
-                )
-            await callback.answer("Доступ выдан")
-            try:
-                await bot.send_message(
-                    target_id,
-                    "Доступ одобрен! Нажми /start или выбери кнопку меню.",
-                    reply_markup=main_menu_kb(),
-                )
-            except Exception as exc:
-                logging.warning("Не удалось уведомить пользователя %s: %s", target_id, exc)
+    @router.callback_query(F.data == "menu:shop")
+    async def cb_shop(callback: CallbackQuery) -> None:
+        if callback.from_user is None or callback.message is None:
+            return
+        points = await db.get_user_points(callback.from_user.id)
+        await callback.message.edit_text(format_shop_text(points), reply_markup=_shop_kb(points))
+        await callback.answer()
+
+    @router.callback_query(F.data == "menu:orders")
+    async def cb_orders(callback: CallbackQuery) -> None:
+        if callback.from_user is None or callback.message is None:
+            return
+        orders = await db.get_user_redemptions(callback.from_user.id)
+        if not orders:
+            text = "Покупок пока нет."
         else:
-            await db.set_user_status(target_id, "rejected")
-            if callback.message:
-                await callback.message.edit_text(
-                    f"Доступ отклонён для <code>{target_id}</code>.",
-                    parse_mode="HTML",
-                )
-            await callback.answer("Доступ отклонён")
-            try:
-                await bot.send_message(target_id, "Доступ к боту отклонён администратором.")
-            except Exception as exc:
-                logging.warning("Не удалось уведомить пользователя %s: %s", target_id, exc)
-
-    @router.message(F.text == "Задание дня")
-    async def btn_quest(message: Message, bot: Bot) -> None:
-        if not await _ensure_approved(message, bot):
-            return
-
-        now = datetime.now(config.tz)
-        day = now.day
-        is_active = (
-            now.month == TARGET_MONTH
-            and START_DAY <= day <= END_DAY
-            and day in QUESTS
-            and QUESTS[day].body.strip()
+            lines = ["Твои покупки:"]
+            for row in orders:
+                reward = get_reward(row["reward_code"])
+                title = reward.title if reward else row["reward_code"]
+                lines.append(f"• {title} — {row['cost']} б.")
+            text = "\n".join(lines)
+        await callback.message.edit_text(
+            text,
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[InlineKeyboardButton(text="Назад", callback_data="menu:main")]]
+            ),
         )
-        if not is_active:
-            await message.answer("Сегодня активного задания нет.", reply_markup=main_menu_kb())
+        await callback.answer()
+
+    @router.callback_query(F.data.startswith("shop_ask:"))
+    async def cb_shop_ask(callback: CallbackQuery) -> None:
+        if callback.from_user is None or callback.message is None:
+            return
+        code = callback.data.split(":", 1)[1]
+        reward = get_reward(code)
+        if reward is None:
+            await callback.answer("Приз не найден", show_alert=True)
             return
 
-        quest = QUESTS[day]
-        await message.answer(
-            f"<b>День {day} — {quest.title}</b>\n\n{quest.body}",
+        points = await db.get_user_points(callback.from_user.id)
+        if points < reward.cost:
+            await callback.answer(f"Не хватает баллов (нужно {reward.cost})", show_alert=True)
+            return
+
+        bought_count = await db.count_user_redemptions(callback.from_user.id, reward.code)
+        if bought_count >= reward.limit_per_user:
+            await callback.answer("Лимит покупок для этого приза исчерпан", show_alert=True)
+            return
+
+        await callback.message.edit_text(
+            f"Подтвердить покупку?\n\n"
+            f"<b>{reward.title}</b> ({reward.category}) — {reward.cost} б.\n"
+            f"{reward.description}\n\n"
+            f"Баланс после покупки: {points - reward.cost} б.",
             parse_mode="HTML",
-            reply_markup=main_menu_kb(),
+            reply_markup=_confirm_buy_kb(reward.code),
+        )
+        await callback.answer()
+
+    @router.callback_query(F.data.startswith("shop_buy:"))
+    async def cb_shop_buy(callback: CallbackQuery) -> None:
+        if callback.from_user is None or callback.message is None:
+            return
+        code = callback.data.split(":", 1)[1]
+        reward = get_reward(code)
+        if reward is None:
+            await callback.answer("Приз не найден", show_alert=True)
+            return
+
+        result = await db.redeem_reward(
+            user_id=callback.from_user.id,
+            reward_code=reward.code,
+            cost=reward.cost,
+            limit_per_user=reward.limit_per_user,
         )
 
-    @router.message(F.text == "Сдать задание")
-    async def btn_submit_quest(message: Message, bot: Bot) -> None:
-        if not await _ensure_approved(message, bot) or not message.from_user:
+        if result["status"] == "insufficient_funds":
+            await callback.answer("Недостаточно баллов", show_alert=True)
+            return
+        if result["status"] == "limit_reached":
+            await callback.answer("Этот приз уже куплен", show_alert=True)
+            return
+        if result["status"] != "ok":
+            await callback.answer("Не удалось оформить покупку", show_alert=True)
             return
 
-        now = datetime.now(config.tz)
-        day = now.day
-        await db.mark_submitted(message.from_user.id, now.month, day)
-        await message.answer(
-            f"Отметка за {day}.{now.month:02d} отправлена администратору на проверку.",
-            reply_markup=main_menu_kb(),
+        new_points = result["new_points"]
+        await callback.message.edit_text(
+            f"Куплено: <b>{reward.title}</b> (-{reward.cost} б.).\n"
+            f"Остаток на балансе: {new_points} б.\n"
+            f"Напишу тебе, чтобы договориться о деталях.",
+            parse_mode="HTML",
+            reply_markup=_main_menu_kb(),
         )
-        try:
-            await bot.send_message(
-                config.admin_id,
-                (
-                    f"Сдача задания: {_format_user_label(message)}\n"
-                    f"Дата: {day}.{now.month:02d}\n"
-                    f"Начислить балл: <code>/points {message.from_user.id} 1</code>"
-                ),
-                parse_mode="HTML",
-            )
-        except Exception as exc:
-            logging.warning("Не удалось отправить уведомление админу: %s", exc)
+        await callback.answer("Покупка оформлена!")
 
-    @router.message(F.text == "Баланс")
-    async def btn_balance(message: Message, bot: Bot) -> None:
-        if not await _ensure_approved(message, bot) or not message.from_user:
+        user = callback.from_user
+        await _notify_admins(
+            callback.bot,
+            f"Покупка в магазине!\n"
+            f"Пользователь: {user.full_name} (@{user.username or '-'}, ID: {user.id})\n"
+            f"Приз: {reward.title} [{reward.category}] — {reward.cost} б.\n"
+            f"Остаток: {new_points} б.",
+        )
+
+    @router.message(F.text | F.photo | F.video | F.voice | F.audio)
+    async def handle_submission(message: Message) -> None:
+        user = message.from_user
+        if user is None or (message.text and message.text.startswith("/")):
+            return
+        status = await db.get_user_status(user.id)
+        if status != "approved":
             return
 
-        points = await db.get_points(message.from_user.id)
-        await message.answer(f"Твой баланс: {points}", reply_markup=main_menu_kb())
+        kind = "текст"
+        suggested = 1
+        if message.photo:
+            kind, suggested = "фото", 2
+        elif message.video:
+            kind, suggested = "видео", 2
+        elif message.voice or message.audio:
+            kind, suggested = "голосовое", 2
 
-    @router.message(F.text == "Магазин")
-    async def btn_shop(message: Message, bot: Bot) -> None:
-        if not await _ensure_approved(message, bot):
-            return
-
-        await message.answer("Магазин наград:", reply_markup=shop_kb(REWARDS))
-
-    @router.callback_query(F.data.startswith("buy:"))
-    async def cb_buy_reward(callback: CallbackQuery, bot: Bot) -> None:
-        if not await _ensure_approved(callback, bot) or not callback.from_user:
-            return
-
-        code = (callback.data or "").split(":", 1)[1]
-        reward = REWARDS.get(code)
-        if not reward:
-            await callback.answer("Награда не найдена.", show_alert=True)
-            return
-
-        ok, balance = await db.redeem_reward(callback.from_user.id, code, reward.cost)
-        if not ok:
-            await callback.answer(f"Недостаточно баллов. Твой баланс: {balance}", show_alert=True)
-            return
-
-        await callback.answer("Куплено!")
-        if callback.message:
-            await callback.message.answer(
-                f"Ты обменял баллы на «{reward.title}». Твой баланс: {balance}",
-                reply_markup=main_menu_kb(),
-            )
-        try:
-            await bot.send_message(
-                config.admin_id,
-                f"Покупка в магазине: {_format_user_label(callback)} -> {reward.title} (-{reward.cost})",
-            )
-        except Exception as exc:
-            logging.warning("Не удалось уведомить админа о покупке: %s", exc)
+        await message.answer("Отчёт принят, отправлю на проверку.")
+        await _notify_admins(
+            message.bot,
+            f"Отчёт ({kind}) от {user.full_name} (@{user.username or '-'}, ID: {user.id}).\n"
+            f"Начислить: /points {user.id} {suggested}",
+        )
 
     return router
