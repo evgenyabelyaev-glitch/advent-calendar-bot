@@ -2,119 +2,168 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-TARGET_MONTH = 12
-START_DAY = 20
+START_DAY = 23
 END_DAY = 31
+TARGET_MONTH = 12
 
 
 @dataclass(frozen=True)
 class Reward:
     code: str
-    category: str
     title: str
+    category: str
     cost: int
     description: str
     limit_per_user: int = 1
 
 
-REWARDS: dict[str, Reward] = {
-    "rink_date": Reward(
+REWARDS: tuple[Reward, ...] = (
+    Reward(
         code="rink_date",
-        category="Мелочь",
-        title="Поход на каток",
+        title="Вылазка на каток",
+        category="Разминка",
         cost=2,
-        description="Сопровождается вкусным напитком и каким-нибудь угощением",
+        description="Совместный поход на каток без лишнего пафоса.",
         limit_per_user=1,
     ),
-    "marketplace_trifle": Reward(
+    Reward(
         code="marketplace_trifle",
-        category="Мелочь",
-        title="Мелочь с WB/OZON/YM",
+        title="Мелочь с маркетплейса",
+        category="Разминка",
         cost=2,
-        description="Если ты давно хотела какую-нибудь фигню, но было жалко денег",
-        limit_per_user=1,
+        description="Небольшой полезный или забавный предмет с маркетплейса.",
+        limit_per_user=2,
     ),
-    "trifle_kaifl": Reward(
+    Reward(
         code="trifle_kaifl",
-        category="Средний",
-        title="Все вкусы трайфл-кайфл",
+        title="Трайфл-кайф",
+        category="База",
         cost=4,
-        description="Ты заказываешь у меня трайфл и я привожу тебе тогда, когда захотелось",
-        limit_per_user=1,
+        description="Порция вкусного десерта/трайфла.",
+        limit_per_user=2,
     ),
-    "dinner_delivery": Reward(
+    Reward(
         code="dinner_delivery",
-        category="Средний",
-        title="Ужин без повода",
+        title="Доставка ужина",
+        category="База",
         cost=4,
-        description="Закажу тебе любую доставку на ужин",
-        limit_per_user=1,
+        description="Ужин с доставкой на выбор в разумных рамках.",
+        limit_per_user=2,
     ),
-    "pig_cafe": Reward(
+    Reward(
         code="pig_cafe",
-        category="Крупный",
-        title="Поход в пиг-кафе",
+        title="Кафе с поросятами",
+        category="Крупное",
         cost=8,
-        description="Сходим к твоим друзьям в гости и покормим их чем-то вкусным",
+        description="Поход в кафе с мини-пигами.",
         limit_per_user=1,
     ),
-    "planetarium_dinner": Reward(
+    Reward(
         code="planetarium_dinner",
-        category="Крупный",
         title="Планетарий + ужин",
+        category="Крупное",
         cost=8,
-        description="Посмотрим на звезды, а потом покушаем где ты захочешь",
+        description="Вечерний сеанс в планетарии и ужин после.",
         limit_per_user=1,
     ),
-    "gold_apple_cart": Reward(
+    Reward(
         code="gold_apple_cart",
-        category="ТОП",
-        title="Корзина в Золотом яблоке",
+        title="Корзина в Золотом Яблоке",
+        category="Топ",
         cost=10,
-        description="Оплачу тебе корзину до 5 000 руб.",
+        description="Подборка средств/мелочей из Золотого Яблока на согласованный лимит.",
         limit_per_user=1,
     ),
-    "ski_resort": Reward(
+    Reward(
         code="ski_resort",
-        category="ТОП",
-        title="Горнолыжный курорт",
+        title="Вечер на горнолыжке",
+        category="Топ",
         cost=10,
-        description="Вечер на лыжах",
+        description="Выезд на склон/базу отдыха на вечер.",
         limit_per_user=1,
     ),
-}
+)
+
+REWARDS_BY_CODE: dict[str, Reward] = {r.code: r for r in REWARDS}
+
 
 QUESTS: dict[int, dict[str, str]] = {
-    day: {
-        "title": f"День {day}",
+    23: {
+        "title": "День 23 — Музыкальное задание",
         "prompt": (
-            f"Задание на {day} декабря. Напиши короткий ответ (1 балл) "
-            f"или пришли фото/видео/голосовое (2 балла)."
+            "Сегодня музыкальное задание! Включи по дороге на работу любимый "
+            "новогодний трек. За название 1 балл, за фото трека в машине "
+            "+1 дополнительный балл."
         ),
-    }
-    for day in range(START_DAY, END_DAY + 1)
+    },
+    24: {
+        "title": "День 24 — Фотозадание",
+        "prompt": (
+            "Фотозадание! Покажи мне, как украсила своё рабочее место. "
+            "За выполнение +2 балла."
+        ),
+    },
+    25: {
+        "title": "День 25 — Угадай фильм/сериал по эмодзи",
+        "prompt": (
+            "Угадай фильм/сериал по эмодзи\n"
+            "1.🎄🐈🧣🎸\n"
+            "2.🏠👦🪤🎄\n"
+            "3. 🪖🏕️🫡📺"
+        ),
+    },
+    26: {
+        "title": "День 26 — Доброе дело",
+        "prompt": (
+            "Доброе дело! Хочу подарить коту со стоянки тёплую лежанку, "
+            "чтобы у него было своё место, но я не справлюсь без твоей помощи! "
+            "За участие +3 балла."
+        ),
+    },
+    27: {
+        "title": "День 27 — Свободный день",
+        "prompt": (
+            ""
+        ),
+    },
+    28: {
+        "title": "День 28 — Свободный день",
+        "prompt": (
+            ""
+        ),
+    },
+    29: {
+        "title": "День 29 — Свободный день",
+        "prompt": (
+            ""
+        ),
+    },
+    30: {
+        "title": "День 30 — Свободный день",
+        "prompt": (
+            ""
+        ),
+    },
+    31: {
+        "title": "День 31 — Финал",
+        "prompt": (
+            "Сегодня задание простое: выбрать подарки из магазина и хорошо "
+            "провести новогоднюю ночь!"
+        ),
+    },
 }
 
 
 def get_reward(code: str) -> Reward | None:
-    return REWARDS.get(code)
-
-
-def list_rewards_grouped() -> list[tuple[str, list[Reward]]]:
-    order = ["Мелочь", "Средний", "Крупный", "ТОП"]
-    grouped: list[tuple[str, list[Reward]]] = []
-    for cat in order:
-        items = [r for r in REWARDS.values() if r.category == cat]
-        if items:
-            grouped.append((cat, items))
-    return grouped
+    return REWARDS_BY_CODE.get(code)
 
 
 def format_shop_text(points: int) -> str:
-    lines = [f"Магазин призов (твой баланс: {points} б.)\n"]
-    for cat, items in list_rewards_grouped():
-        lines.append(f"{cat}:")
-        for r in items:
-            lines.append(f"• {r.title} — {r.cost} б. ({r.description})")
-        lines.append("")
-    return "\n".join(lines).strip()
+    lines = [f"Магазин призов (твой баланс: {points} б.):\n"]
+    for reward in REWARDS:
+        mark = "✅" if points >= reward.cost else "🔒"
+        lines.append(
+            f"{mark} <b>{reward.title}</b> [{reward.category}] — {reward.cost} б.\n"
+            f"    {reward.description}"
+        )
+    return "\n".join(lines)
