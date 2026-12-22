@@ -7,39 +7,72 @@ from aiogram.types import (
     ReplyKeyboardMarkup,
 )
 
+from bot.content import REWARDS
 
-def main_menu_kb() -> ReplyKeyboardMarkup:
+BTN_DAILY_QUEST = "Задание дня"
+BTN_SUBMIT_QUEST = "Сдать задание"
+BTN_BALANCE = "Баланс"
+BTN_SHOP = "Магазин"
+
+MENU_BUTTONS: frozenset[str] = frozenset(
+    {BTN_DAILY_QUEST, BTN_SUBMIT_QUEST, BTN_BALANCE, BTN_SHOP}
+)
+
+
+def main_reply_kb() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="Задание дня"), KeyboardButton(text="Сдать задание")],
-            [KeyboardButton(text="Баланс"), KeyboardButton(text="Магазин")],
+            [
+                KeyboardButton(text=BTN_DAILY_QUEST),
+                KeyboardButton(text=BTN_SUBMIT_QUEST),
+            ],
+            [
+                KeyboardButton(text=BTN_BALANCE),
+                KeyboardButton(text=BTN_SHOP),
+            ],
         ],
         resize_keyboard=True,
     )
 
 
-def approval_kb(user_id: int) -> InlineKeyboardMarkup:
+def main_menu_inline_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [
-                InlineKeyboardButton(text="Одобрить", callback_data=f"auth:allow:{user_id}"),
-                InlineKeyboardButton(text="Отклонить", callback_data=f"auth:deny:{user_id}"),
-            ]
+            [InlineKeyboardButton(text="Задания", callback_data="menu:quests")],
+            [InlineKeyboardButton(text="Магазин", callback_data="menu:shop")],
+            [InlineKeyboardButton(text="Мои покупки", callback_data="menu:orders")],
         ]
     )
 
 
-def shop_kb(rewards: dict) -> InlineKeyboardMarkup:
+def back_to_main_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="Назад", callback_data="menu:main")]]
+    )
+
+
+def shop_kb(points: int) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
-    for code, reward in rewards.items():
-        title = getattr(reward, "title", str(code))
-        cost = getattr(reward, "cost", 0)
+    for code, reward in REWARDS.items():
+        mark = "✅" if points >= reward.cost else "🔒"
         rows.append(
             [
                 InlineKeyboardButton(
-                    text=f"{title} — {cost} б.",
-                    callback_data=f"buy:{code}",
+                    text=f"{mark} {reward.title} — {reward.cost} б.",
+                    callback_data=f"shop_ask:{code}",
                 )
             ]
         )
+    rows.append([InlineKeyboardButton(text="Назад", callback_data="menu:main")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def confirm_buy_kb(code: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="Подтвердить покупку", callback_data=f"shop_buy:{code}"),
+                InlineKeyboardButton(text="Отмена", callback_data="menu:shop"),
+            ]
+        ]
+    )
