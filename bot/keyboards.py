@@ -1,45 +1,45 @@
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from __future__ import annotations
+
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+)
 
 
-def main_menu_kb() -> InlineKeyboardMarkup:
+def main_menu_kb() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="Задание дня"), KeyboardButton(text="Сдать задание")],
+            [KeyboardButton(text="Баланс"), KeyboardButton(text="Магазин")],
+        ],
+        resize_keyboard=True,
+    )
+
+
+def approval_kb(user_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="Задание на сегодня", callback_data="quest:today")],
             [
-                InlineKeyboardButton(text="Мои баллы", callback_data="points:show"),
-                InlineKeyboardButton(text="Магазин", callback_data="shop:open"),
-            ],
+                InlineKeyboardButton(text="Одобрить", callback_data=f"auth:allow:{user_id}"),
+                InlineKeyboardButton(text="Отклонить", callback_data=f"auth:deny:{user_id}"),
+            ]
         ]
     )
 
 
-def approve_quest_kb(user_id: int, month: int, day: int, points: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
+def shop_kb(rewards: dict) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for code, reward in rewards.items():
+        title = getattr(reward, "title", str(code))
+        cost = getattr(reward, "cost", 0)
+        rows.append(
             [
                 InlineKeyboardButton(
-                    text=f"Засчитать +{points} баллов",
-                    callback_data=f"approve:{user_id}:{month}:{day}:{points}",
+                    text=f"{title} — {cost} б.",
+                    callback_data=f"buy:{code}",
                 )
             ]
-        ]
-    )
-
-
-def user_access_kb(user_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="Одобрить", callback_data=f"access:allow:{user_id}"),
-                InlineKeyboardButton(text="Отклонить", callback_data=f"access:deny:{user_id}"),
-            ]
-        ]
-    )
-
-
-def shop_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="Назад", callback_data="menu:home")],
-        ]
-    )
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
