@@ -101,6 +101,31 @@ def _current_quest() -> dict[str, str] | None:
     return QUESTS.get(day) or next(iter(QUESTS.values()), None)
 
 
+async def _get_points(database: Any, user_id: int) -> int:
+    for attr in ("get_user_points", "get_points", "get_balance"):
+        fn = getattr(database, attr, None)
+        if callable(fn):
+            val = await fn(user_id)
+            return int(val or 0)
+    return 0
+
+
+async def _get_redemptions(database: Any, user_id: int) -> list[dict[str, Any]]:
+    fn = getattr(database, "get_user_redemptions", None)
+    if callable(fn):
+        rows = await fn(user_id)
+        return list(rows or [])
+    return []
+
+
+async def _count_redemptions(database: Any, user_id: int, reward_code: str) -> int:
+    fn = getattr(database, "count_user_redemptions", None)
+    if callable(fn):
+        val = await fn(user_id, reward_code)
+        return int(val or 0)
+    return 0
+
+
 async def _notify_admins(bot: Any, text: str) -> None:
     for admin_id in ADMIN_IDS:
         try:
@@ -144,7 +169,7 @@ def build_router(config: Any = None, database: Any = None) -> Router:
             await message.answer("Доступ закрыт.")
             return
 
-        points = await active_db.get_user_points(user.id)
+        points = await _get_points(active_db, user.id)
         await message.answer(
             f"Адвент-календарь ({START_DAY}–{END_DAY}.{TARGET_MONTH:02d}).\n"
             f"Твой баланс: {points} б.",
@@ -267,8 +292,8 @@ def build_router(config: Any = None, database: Any = None) -> Router:
         user = message.from_user
         if user is None or await active_db.get_user_status(user.id) != "approved":
             return
-        points = await active_db.get_user_points(user.id)
-        orders = await active_db.get_user_redemptions(user.id)
+        points = await _get_points(active_db, user.id)
+        orders = await _get_redemptions(active_db, user.id)
         lines = [f"Твой баланс: {points} б."]
         if orders:
             lines.append("\nПокупки:")
@@ -283,14 +308,14 @@ def build_router(config: Any = None, database: Any = None) -> Router:
         user = message.from_user
         if user is None or await active_db.get_user_status(user.id) != "approved":
             return
-        points = await active_db.get_user_points(user.id)
+        points = await _get_points(active_db, user.id)
         await message.answer(format_shop_text(points), reply_markup=shop_kb(points))
 
     @router.callback_query(F.data == "menu:main")
     async def cb_main(callback: CallbackQuery) -> None:
         if callback.from_user is None or callback.message is None:
             return
-        points = await active_db.get_user_points(callback.from_user.id)
+        points = await _get_points(active_db, callback.from_user.id)
         await callback.message.edit_text(
             f"Адвент-календарь ({START_DAY}–{END_DAY}.{TARGET_MONTH:02d}).\n"
             f"Твой баланс: {points} б.",
@@ -312,7 +337,7 @@ def build_router(config: Any = None, database: Any = None) -> Router:
     async def cb_shop(callback: CallbackQuery) -> None:
         if callback.from_user is None or callback.message is None:
             return
-        points = await active_db.get_user_points(callback.from_user.id)
+        points = await _get_points(active_db, callback.from_user.id)
         await callback.message.edit_text(format_shop_text(points), reply_markup=shop_kb(points))
         await callback.answer()
 
@@ -320,7 +345,7 @@ def build_router(config: Any = None, database: Any = None) -> Router:
     async def cb_orders(callback: CallbackQuery) -> None:
         if callback.from_user is None or callback.message is None:
             return
-        orders = await active_db.get_user_redemptions(callback.from_user.id)
+        orders = await _get_redemptions(active_db, callback.from_user.id)
         if not orders:
             text = "Покупок пока нет."
         else:
@@ -343,12 +368,12 @@ def build_router(config: Any = None, database: Any = None) -> Router:
             await callback.answer("Приз не найден", show_alert=True)
             return
 
-        points = await active_db.get_user_points(callback.from_user.id)
+        points = await _get_points(active_db, callback.from_user.id)
         if points < reward.cost:
             await callback.answer(f"Не хватает баллов (нужно {reward.cost})", show_alert=True)
             return
 
-        bought_count = await active_db.count_user_redemptions(callback.from_user.id, reward.code)
+        bought_count = await _count_redemptions(active_db, callback.from_user.id, reward.code)
         if bought_count >= reward.limit_per_user:
             await callback.answer("Лимит покупок для этого приза исчерпан", show_alert=True)
             return
