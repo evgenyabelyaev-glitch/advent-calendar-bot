@@ -15,7 +15,12 @@ BTN_BALANCE = "Баланс"
 BTN_SHOP = "Магазин"
 
 MENU_BUTTONS: frozenset[str] = frozenset(
-    {BTN_DAILY_QUEST, BTN_SUBMIT_QUEST, BTN_BALANCE, BTN_SHOP}
+    {
+        BTN_DAILY_QUEST,
+        BTN_SUBMIT_QUEST,
+        BTN_BALANCE,
+        BTN_SHOP,
+    }
 )
 
 
@@ -47,19 +52,21 @@ def main_menu_inline_kb() -> InlineKeyboardMarkup:
 
 def back_to_main_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="Назад", callback_data="menu:main")]]
+        inline_keyboard=[
+            [InlineKeyboardButton(text="Назад", callback_data="menu:main")],
+        ]
     )
 
 
 def shop_kb(points: int) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
-    for code, reward in REWARDS.items():
+    for reward in REWARDS:
         mark = "✅" if points >= reward.cost else "🔒"
         rows.append(
             [
                 InlineKeyboardButton(
-                    text=f"{mark} {reward.title} — {reward.cost} б.",
-                    callback_data=f"shop_ask:{code}",
+                    text=f"{mark} {reward.title} ({reward.cost} б.)",
+                    callback_data=f"shop_ask:{reward.code}",
                 )
             ]
         )
@@ -67,12 +74,15 @@ def shop_kb(points: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def confirm_buy_kb(code: str) -> InlineKeyboardMarkup:
+def confirm_buy_kb(reward_code: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="Подтвердить покупку", callback_data=f"shop_buy:{code}"),
-                InlineKeyboardButton(text="Отмена", callback_data="menu:shop"),
-            ]
+                InlineKeyboardButton(
+                    text="Подтвердить покупку",
+                    callback_data=f"shop_buy:{reward_code}",
+                )
+            ],
+            [InlineKeyboardButton(text="Назад в магазин", callback_data="menu:shop")],
         ]
     )
