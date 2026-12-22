@@ -22,22 +22,31 @@ from bot.content import (
 logger = logging.getLogger(__name__)
 
 
-def _load_admin_ids() -> set[int]:
-    raw = getattr(bot_config, "ADMIN_IDS", None)
+def _extract_ids_from_source(source: Any) -> set[int]:
+    if source is None:
+        return set()
+
+    raw = None
+    for attr in ("ADMIN_IDS", "admin_ids", "ADMIN_ID", "admin_id"):
+        if hasattr(source, attr):
+            raw = getattr(source, attr)
+            break
+
+    if raw is None and isinstance(source, dict):
+        for key in ("ADMIN_IDS", "admin_ids", "ADMIN_ID", "admin_id"):
+            if key in source:
+                raw = source[key]
+                break
+
     if raw is None:
-        cfg = getattr(bot_config, "config", None) or getattr(bot_config, "settings", None)
-        if cfg is not None:
-            raw = getattr(cfg, "admin_ids", None) or getattr(cfg, "ADMIN_IDS", None)
-    if raw is None:
-        single = getattr(bot_config, "ADMIN_ID", None)
-        if single is None and (cfg := getattr(bot_config, "config", None) or getattr(bot_config, "settings", None)):
-            single = getattr(cfg, "admin_id", None) or getattr(cfg, "ADMIN_ID", None)
-        raw = [single] if single is not None else []
+        return set()
 
     if isinstance(raw, (int, str)):
         items = [raw]
-    else:
+    elif isinstance(raw, (list, tuple, set, frozenset)):
         items = list(raw)
+    else:
+        return set()
 
     result: set[int] = set()
     for item in items:
@@ -48,6 +57,24 @@ def _load_admin_ids() -> set[int]:
             if part.lstrip("-").isdigit():
                 result.add(int(part))
     return result
+
+
+def _load_admin_ids(config: Any = None) -> set[int]:
+    result = _extract_ids_from_source(config)
+    if result:
+        return result
+
+    result = _extract_ids_from_source(bot_config)
+    if result:
+        return result
+
+    for attr in ("config", "settings"):
+        nested = getattr(bot_config, attr, None)
+        result = _extract_ids_from_source(nested)
+        if result:
+            return result
+
+    return set()
 
 
 ADMIN_IDS: set[int] = _load_admin_ids()
@@ -102,7 +129,13 @@ async def _notify_admins(bot: Any, text: str) -> None:
             logger.exception("Failed to notify admin %s", admin_id)
 
 
-def build_router() -> Router:
+def build_router(config: Any = None, database: Any = None) -> Router:
+    global ADMIN_IDS
+    loaded_admins = _load_admin_ids(config)
+    if loaded_admins:
+        ADMIN_IDS = loaded_admins
+
+    active_db = database if database is not None else db
     router = Router()
 
     @router.message(CommandStart())
@@ -111,7 +144,7 @@ def build_router() -> Router:
         if user is None:
             return
 
-        status = await db.upsert_user_and_get_status(
+        status = await active_db.upsert_user_and_get_status(
             user_id=user.id,
             username=user.username,
             full_name=user.full_name,
@@ -131,7 +164,7 @@ def build_router() -> Router:
             await message.answer("Доступ закрыт.")
             return
 
-        points = await db.get_user_points(user.id)
+        points = await active_db.get_user_points(user.id)
         await message.answer(
             f"Адвент-календарь ({START_DAY}–{END_DAY}.{TARGET_MONTH:02d}).\n"
             f"Твой баланс: {points} б.",
@@ -147,7 +180,7 @@ def build_router() -> Router:
             await message.answer("Формат: /allow <user_id>")
             return
         target_id = int(parts[1])
-        await db.set_user_status(target_id, "approved")
+        await active_db.set_user_status(target_id, "approved")
         await message.answer(f"Пользователь {target_id} одобрен.")
         try:
             await message.bot.send_message(target_id, "Доступ открыт! Нажми /start.")
@@ -163,7 +196,7 @@ def build_router() -> Router:
             await message.answer("Формат: /deny <user_id>")
             return
         target_id = int(parts[1])
-        await db.set_user_status(target_id, "rejected")
+        await active_db.set_user_status(target_id, "rejected")
         await message.answer(f"Пользователь {target_id} отклонён.")
 
     @router.message(Command("points", "add_points"))
@@ -181,7 +214,7 @@ def build_router() -> Router:
             await message.answer("Дельта должна быть целым числом.")
             return
 
-        new_points = await db.adjust_user_points(target_id, delta)
+        new_points = await active_db.adjust_user_points(target_id, delta)
         if new_points is None:
             await message.answer("Пользователь не найден.")
             return
@@ -210,7 +243,7 @@ def build_router() -> Router:
             await message.answer("Значение должно быть целым числом.")
             return
 
-        new_points = await db.set_user_points(target_id, value)
+        new_points = await active_db.set_user_points(target_id, value)
         if new_points is None:
             await message.answer("Пользователь не найден.")
             return
@@ -225,7 +258,7 @@ def build_router() -> Router:
     async def cb_main(callback: CallbackQuery) -> None:
         if callback.from_user is None or callback.message is None:
             return
-        points = await db.get_user_points(callback.from_user.id)
+        points = await active_db.get_user_points(callback.from_user.id)
         await callback.message.edit_text(
             f"Адвент-календарь ({START_DAY}–{END_DAY}.{TARGET_MONTH:02d}).\n"
             f"Твой баланс: {points} б.",
@@ -252,7 +285,7 @@ def build_router() -> Router:
     async def cb_shop(callback: CallbackQuery) -> None:
         if callback.from_user is None or callback.message is None:
             return
-        points = await db.get_user_points(callback.from_user.id)
+        points = await active_db.get_user_points(callback.from_user.id)
         await callback.message.edit_text(format_shop_text(points), reply_markup=_shop_kb(points))
         await callback.answer()
 
@@ -260,7 +293,7 @@ def build_router() -> Router:
     async def cb_orders(callback: CallbackQuery) -> None:
         if callback.from_user is None or callback.message is None:
             return
-        orders = await db.get_user_redemptions(callback.from_user.id)
+        orders = await active_db.get_user_redemptions(callback.from_user.id)
         if not orders:
             text = "Покупок пока нет."
         else:
@@ -288,12 +321,12 @@ def build_router() -> Router:
             await callback.answer("Приз не найден", show_alert=True)
             return
 
-        points = await db.get_user_points(callback.from_user.id)
+        points = await active_db.get_user_points(callback.from_user.id)
         if points < reward.cost:
             await callback.answer(f"Не хватает баллов (нужно {reward.cost})", show_alert=True)
             return
 
-        bought_count = await db.count_user_redemptions(callback.from_user.id, reward.code)
+        bought_count = await active_db.count_user_redemptions(callback.from_user.id, reward.code)
         if bought_count >= reward.limit_per_user:
             await callback.answer("Лимит покупок для этого приза исчерпан", show_alert=True)
             return
@@ -318,7 +351,7 @@ def build_router() -> Router:
             await callback.answer("Приз не найден", show_alert=True)
             return
 
-        result = await db.redeem_reward(
+        result = await active_db.redeem_reward(
             user_id=callback.from_user.id,
             reward_code=reward.code,
             cost=reward.cost,
@@ -359,7 +392,7 @@ def build_router() -> Router:
         user = message.from_user
         if user is None or (message.text and message.text.startswith("/")):
             return
-        status = await db.get_user_status(user.id)
+        status = await active_db.get_user_status(user.id)
         if status != "approved":
             return
 
