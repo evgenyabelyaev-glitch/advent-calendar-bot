@@ -123,6 +123,15 @@ class Database:
                 status,
             )
 
+    async def get_user_ids(self, statuses: tuple[str, ...] = ("approved",)) -> list[int]:
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT user_id FROM users WHERE status = ANY($1::text[]) ORDER BY user_id",
+                list(statuses),
+            )
+            return [int(r["user_id"]) for r in rows]
+
     async def get_user_points(self, user_id: int) -> int:
         pool = self._require_pool()
         async with pool.acquire() as conn:
