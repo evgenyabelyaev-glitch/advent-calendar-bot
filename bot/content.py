@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+TARGET_MONTH = 12
+START_DAY = 20
+END_DAY = 31
+
 
 @dataclass(frozen=True)
 class Reward:
@@ -78,6 +82,17 @@ REWARDS: dict[str, Reward] = {
         description="Вечер на лыжах",
         limit_per_user=1,
     ),
+}
+
+QUESTS: dict[int, dict[str, str]] = {
+    day: {
+        "title": f"День {day}",
+        "prompt": (
+            f"Задание на {day} декабря. Напиши короткий ответ (1 балл) "
+            f"или пришли фото/видео/голосовое (2 балла)."
+        ),
+    }
+    for day in range(START_DAY, END_DAY + 1)
 }
 
 
