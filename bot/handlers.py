@@ -1,22 +1,35 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, Message
 
 from bot import config as bot_config
 from bot import db
 from bot.content import (
     END_DAY,
     QUESTS,
-    REWARDS,
     START_DAY,
     TARGET_MONTH,
     format_shop_text,
     get_reward,
+)
+from bot.keyboards import (
+    BTN_BALANCE,
+    BTN_DAILY_QUEST,
+    BTN_SHOP,
+    BTN_SUBMIT_QUEST,
+    MENU_BUTTONS,
+    back_to_main_kb,
+    confirm_buy_kb,
+    main_menu_inline_kb,
+    main_reply_kb,
+    shop_kb,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,20 +73,15 @@ def _extract_ids_from_source(source: Any) -> set[int]:
 
 
 def _load_admin_ids(config: Any = None) -> set[int]:
-    result = _extract_ids_from_source(config)
-    if result:
-        return result
-
-    result = _extract_ids_from_source(bot_config)
-    if result:
-        return result
-
-    for attr in ("config", "settings"):
-        nested = getattr(bot_config, attr, None)
-        result = _extract_ids_from_source(nested)
-        if result:
-            return result
-
+    for candidate in (
+        config,
+        bot_config,
+        getattr(bot_config, "config", None),
+        getattr(bot_config, "settings", None),
+    ):
+        ids = _extract_ids_from_source(candidate)
+        if ids:
+            return ids
     return set()
 
 
@@ -84,41 +92,13 @@ def _is_admin(user_id: int | None) -> bool:
     return user_id is not None and user_id in ADMIN_IDS
 
 
-def _main_menu_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="Задания", callback_data="menu:quests")],
-            [InlineKeyboardButton(text="Магазин", callback_data="menu:shop")],
-            [InlineKeyboardButton(text="Мои покупки", callback_data="menu:orders")],
-        ]
-    )
-
-
-def _shop_kb(points: int) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for code, reward in REWARDS.items():
-        mark = "✅" if points >= reward.cost else "🔒"
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=f"{mark} {reward.title} — {reward.cost} б.",
-                    callback_data=f"shop_ask:{code}",
-                )
-            ]
-        )
-    rows.append([InlineKeyboardButton(text="Назад", callback_data="menu:main")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def _confirm_buy_kb(code: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="Подтвердить покупку", callback_data=f"shop_buy:{code}"),
-                InlineKeyboardButton(text="Отмена", callback_data="menu:shop"),
-            ]
-        ]
-    )
+def _current_quest() -> dict[str, str] | None:
+    now = datetime.now(ZoneInfo("Europe/Moscow"))
+    if now.month == TARGET_MONTH:
+        day = max(START_DAY, min(END_DAY, now.day))
+    else:
+        day = START_DAY
+    return QUESTS.get(day) or next(iter(QUESTS.values()), None)
 
 
 async def _notify_admins(bot: Any, text: str) -> None:
@@ -168,7 +148,7 @@ def build_router(config: Any = None, database: Any = None) -> Router:
         await message.answer(
             f"Адвент-календарь ({START_DAY}–{END_DAY}.{TARGET_MONTH:02d}).\n"
             f"Твой баланс: {points} б.",
-            reply_markup=_main_menu_kb(),
+            reply_markup=main_reply_kb(),
         )
 
     @router.message(Command("allow"))
@@ -183,7 +163,11 @@ def build_router(config: Any = None, database: Any = None) -> Router:
         await active_db.set_user_status(target_id, "approved")
         await message.answer(f"Пользователь {target_id} одобрен.")
         try:
-            await message.bot.send_message(target_id, "Доступ открыт! Нажми /start.")
+            await message.bot.send_message(
+                target_id,
+                "Доступ открыт! Нажми /start.",
+                reply_markup=main_reply_kb(),
+            )
         except Exception:
             logger.exception("Failed to notify user %s", target_id)
 
@@ -254,6 +238,54 @@ def build_router(config: Any = None, database: Any = None) -> Router:
         except Exception:
             logger.exception("Failed to notify user %s", target_id)
 
+    @router.message(F.text == BTN_DAILY_QUEST)
+    async def msg_daily_quest(message: Message) -> None:
+        user = message.from_user
+        if user is None or await active_db.get_user_status(user.id) != "approved":
+            return
+        quest = _current_quest()
+        if not quest:
+            await message.answer("Заданий пока нет.")
+            return
+        await message.answer(
+            f"<b>{quest['title']}</b>\n{quest['prompt']}",
+            parse_mode="HTML",
+        )
+
+    @router.message(F.text == BTN_SUBMIT_QUEST)
+    async def msg_submit_hint(message: Message) -> None:
+        user = message.from_user
+        if user is None or await active_db.get_user_status(user.id) != "approved":
+            return
+        await message.answer(
+            "Отправь следующим сообщением ответ текстом (1 б.) "
+            "или фото/видео/голосовое (2 б.) — я передам на проверку."
+        )
+
+    @router.message(F.text == BTN_BALANCE)
+    async def msg_balance(message: Message) -> None:
+        user = message.from_user
+        if user is None or await active_db.get_user_status(user.id) != "approved":
+            return
+        points = await active_db.get_user_points(user.id)
+        orders = await active_db.get_user_redemptions(user.id)
+        lines = [f"Твой баланс: {points} б."]
+        if orders:
+            lines.append("\nПокупки:")
+            for row in orders:
+                reward = get_reward(row["reward_code"])
+                title = reward.title if reward else row["reward_code"]
+                lines.append(f"• {title} — {row['cost']} б.")
+        await message.answer("\n".join(lines))
+
+    @router.message(F.text == BTN_SHOP)
+    async def msg_shop(message: Message) -> None:
+        user = message.from_user
+        if user is None or await active_db.get_user_status(user.id) != "approved":
+            return
+        points = await active_db.get_user_points(user.id)
+        await message.answer(format_shop_text(points), reply_markup=shop_kb(points))
+
     @router.callback_query(F.data == "menu:main")
     async def cb_main(callback: CallbackQuery) -> None:
         if callback.from_user is None or callback.message is None:
@@ -262,7 +294,7 @@ def build_router(config: Any = None, database: Any = None) -> Router:
         await callback.message.edit_text(
             f"Адвент-календарь ({START_DAY}–{END_DAY}.{TARGET_MONTH:02d}).\n"
             f"Твой баланс: {points} б.",
-            reply_markup=_main_menu_kb(),
+            reply_markup=main_menu_inline_kb(),
         )
         await callback.answer()
 
@@ -273,12 +305,7 @@ def build_router(config: Any = None, database: Any = None) -> Router:
         lines = ["Задания (текст — 1 б., фото/видео/гс — 2 б. по решению админа):"]
         for day, info in QUESTS.items():
             lines.append(f"• {info['title']} ({day}.{TARGET_MONTH:02d})")
-        await callback.message.edit_text(
-            "\n".join(lines),
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[[InlineKeyboardButton(text="Назад", callback_data="menu:main")]]
-            ),
-        )
+        await callback.message.edit_text("\n".join(lines), reply_markup=back_to_main_kb())
         await callback.answer()
 
     @router.callback_query(F.data == "menu:shop")
@@ -286,7 +313,7 @@ def build_router(config: Any = None, database: Any = None) -> Router:
         if callback.from_user is None or callback.message is None:
             return
         points = await active_db.get_user_points(callback.from_user.id)
-        await callback.message.edit_text(format_shop_text(points), reply_markup=_shop_kb(points))
+        await callback.message.edit_text(format_shop_text(points), reply_markup=shop_kb(points))
         await callback.answer()
 
     @router.callback_query(F.data == "menu:orders")
@@ -303,12 +330,7 @@ def build_router(config: Any = None, database: Any = None) -> Router:
                 title = reward.title if reward else row["reward_code"]
                 lines.append(f"• {title} — {row['cost']} б.")
             text = "\n".join(lines)
-        await callback.message.edit_text(
-            text,
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[[InlineKeyboardButton(text="Назад", callback_data="menu:main")]]
-            ),
-        )
+        await callback.message.edit_text(text, reply_markup=back_to_main_kb())
         await callback.answer()
 
     @router.callback_query(F.data.startswith("shop_ask:"))
@@ -337,7 +359,7 @@ def build_router(config: Any = None, database: Any = None) -> Router:
             f"{reward.description}\n\n"
             f"Баланс после покупки: {points - reward.cost} б.",
             parse_mode="HTML",
-            reply_markup=_confirm_buy_kb(reward.code),
+            reply_markup=confirm_buy_kb(reward.code),
         )
         await callback.answer()
 
@@ -374,7 +396,7 @@ def build_router(config: Any = None, database: Any = None) -> Router:
             f"Остаток на балансе: {new_points} б.\n"
             f"Напишу тебе, чтобы договориться о деталях.",
             parse_mode="HTML",
-            reply_markup=_main_menu_kb(),
+            reply_markup=main_menu_inline_kb(),
         )
         await callback.answer("Покупка оформлена!")
 
@@ -390,10 +412,13 @@ def build_router(config: Any = None, database: Any = None) -> Router:
     @router.message(F.text | F.photo | F.video | F.voice | F.audio)
     async def handle_submission(message: Message) -> None:
         user = message.from_user
-        if user is None or (message.text and message.text.startswith("/")):
+        if user is None:
             return
-        status = await active_db.get_user_status(user.id)
-        if status != "approved":
+        if message.text:
+            stripped = message.text.strip()
+            if stripped.startswith("/") or stripped in MENU_BUTTONS:
+                return
+        if await active_db.get_user_status(user.id) != "approved":
             return
 
         kind = "текст"
