@@ -7,11 +7,50 @@ from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from bot import config as bot_config
 from bot import db
-from bot.config import ADMIN_IDS
-from bot.content import END_DAY, QUESTS, REWARDS, START_DAY, TARGET_MONTH, format_shop_text, get_reward
+from bot.content import (
+    END_DAY,
+    QUESTS,
+    REWARDS,
+    START_DAY,
+    TARGET_MONTH,
+    format_shop_text,
+    get_reward,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def _load_admin_ids() -> set[int]:
+    raw = getattr(bot_config, "ADMIN_IDS", None)
+    if raw is None:
+        cfg = getattr(bot_config, "config", None) or getattr(bot_config, "settings", None)
+        if cfg is not None:
+            raw = getattr(cfg, "admin_ids", None) or getattr(cfg, "ADMIN_IDS", None)
+    if raw is None:
+        single = getattr(bot_config, "ADMIN_ID", None)
+        if single is None and (cfg := getattr(bot_config, "config", None) or getattr(bot_config, "settings", None)):
+            single = getattr(cfg, "admin_id", None) or getattr(cfg, "ADMIN_ID", None)
+        raw = [single] if single is not None else []
+
+    if isinstance(raw, (int, str)):
+        items = [raw]
+    else:
+        items = list(raw)
+
+    result: set[int] = set()
+    for item in items:
+        if item is None:
+            continue
+        for part in str(item).split(","):
+            part = part.strip()
+            if part.lstrip("-").isdigit():
+                result.add(int(part))
+    return result
+
+
+ADMIN_IDS: set[int] = _load_admin_ids()
 
 
 def _is_admin(user_id: int | None) -> bool:
