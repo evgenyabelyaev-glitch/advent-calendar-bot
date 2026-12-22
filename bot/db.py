@@ -13,6 +13,9 @@ class Database:
         self._dsn = dsn
         self.pool: asyncpg.Pool | None = None
 
+    async def init(self) -> None:
+        await self.connect()
+
     async def connect(self) -> None:
         if self.pool is None:
             self.pool = await asyncpg.create_pool(dsn=self._dsn, min_size=1, max_size=5)
