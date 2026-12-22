@@ -17,8 +17,8 @@ def _is_admin(user_id: int | None, admin_id: int) -> bool:
     return user_id is not None and user_id == admin_id
 
 
-def _format_user_label(user: Message | CallbackQuery) -> str:
-    actor = user.from_user
+def _format_user_label(event: Message | CallbackQuery) -> str:
+    actor = event.from_user
     if not actor:
         return "unknown"
     username = f"@{actor.username}" if actor.username else "без username"
@@ -157,7 +157,10 @@ def build_router(config: Config, db: Database) -> Router:
             target_id = int(parts[1])
             delta = int(parts[2])
         except ValueError:
-            await message.answer("<code>user_id</code> и <code>delta</code> должны быть целыми числами.", parse_mode="HTML")
+            await message.answer(
+                "<code>user_id</code> и <code>delta</code> должны быть целыми числами.",
+                parse_mode="HTML",
+            )
             return
 
         if delta == 0:
@@ -166,8 +169,8 @@ def build_router(config: Config, db: Database) -> Router:
 
         new_balance = await db.add_points(target_id, delta)
         await message.answer(
-            f"Готово: пользователю <code>{target_id}</code> начислено <b>{delta:+d}</b>.\n"
-            f"Твой баланс (у пользователя): <b>{new_balance}</b>",
+            f"Готово: пользователю <code>{target_id}</code> изменено на <b>{delta:+d}</b>.\n"
+            f"Текущий баланс пользователя: <b>{new_balance}</b>",
             parse_mode="HTML",
         )
 
@@ -197,7 +200,10 @@ def build_router(config: Config, db: Database) -> Router:
             target_id = int(parts[1])
             value = int(parts[2])
         except ValueError:
-            await message.answer("<code>user_id</code> и <code>value</code> должны быть целыми числами.", parse_mode="HTML")
+            await message.answer(
+                "<code>user_id</code> и <code>value</code> должны быть целыми числами.",
+                parse_mode="HTML",
+            )
             return
 
         if value < 0:
@@ -233,7 +239,10 @@ def build_router(config: Config, db: Database) -> Router:
         if action == "allow":
             await db.set_user_status(target_id, "approved")
             if callback.message:
-                await callback.message.edit_text(f"Доступ выдан пользователю <code>{target_id}</code>.", parse_mode="HTML")
+                await callback.message.edit_text(
+                    f"Доступ выдан пользователю <code>{target_id}</code>.",
+                    parse_mode="HTML",
+                )
             await callback.answer("Доступ выдан")
             try:
                 await bot.send_message(
@@ -246,7 +255,10 @@ def build_router(config: Config, db: Database) -> Router:
         else:
             await db.set_user_status(target_id, "rejected")
             if callback.message:
-                await callback.message.edit_text(f"Доступ отклонён для <code>{target_id}</code>.", parse_mode="HTML")
+                await callback.message.edit_text(
+                    f"Доступ отклонён для <code>{target_id}</code>.",
+                    parse_mode="HTML",
+                )
             await callback.answer("Доступ отклонён")
             try:
                 await bot.send_message(target_id, "Доступ к боту отклонён администратором.")
