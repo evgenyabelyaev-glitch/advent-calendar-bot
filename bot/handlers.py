@@ -504,5 +504,14 @@ def build_router(config: Any = None, database: Any = None) -> Router:
             f"Отчёт ({kind}) от {user.full_name} (@{user.username or '-'}, ID: {user.id}).\n"
             f"Начислить: /points {user.id} {suggested}",
         )
+        for admin_id in ADMIN_IDS:
+            try:
+                await message.bot.copy_message(
+                    chat_id=admin_id,
+                    from_chat_id=message.chat.id,
+                    message_id=message.message_id,
+                )
+            except Exception:
+                logger.exception("Failed to copy submission to admin %s", admin_id)
 
     return router
